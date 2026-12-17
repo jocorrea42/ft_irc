@@ -79,13 +79,14 @@ Server &Server::operator=(Server const &other)
 void Server::_CloseFds()
 {
 	for (size_t i = 0; i < _clients.size(); i++)
-	{
-		close(_clients[i].getFd());
-		_clients.erase(_clients.begin() + i);
-	}
+		if (_clients[i].getFd() != -1)
+			close(_clients[i].getFd());
+	_clients.clear();
+	_fds.clear();
+	_polls_size = 0;
 	if (_fd != -1)
 		close(_fd);
-	_clients.clear();
+	_fd = -1;
 }
 
 bool Server::_Signal = false;
@@ -95,18 +96,21 @@ void Server::SignalHandler(int signum)
 	_Signal = true;
 }
 
-Server::Server()
+Server::Server() : _port(0)
 {
 	this->_fd = -1;
 	this->_polls_size = 0;
+	memset(&_add, 0, sizeof(_add));
 	_add.sin_family = AF_INET;
 	_add.sin_addr.s_addr = INADDR_ANY;
+	_add.sin_port = htons(0);
 }
 
 Server::Server(int port, std::string password) : _port(port), _pass(password)
 {
 	this->_fd = -1;
 	this->_polls_size = 0;
+	memset(&_add, 0, sizeof(_add));
 	_add.sin_family = AF_INET;
 	_add.sin_addr.s_addr = INADDR_ANY;
 	_add.sin_port = htons(this->_port);
@@ -115,9 +119,7 @@ Server::Server(int port, std::string password) : _port(port), _pass(password)
 
 Server::~Server()
 {
-	for (unsigned short i = 0; i < _polls_size; i++)
-		close(_fds[i].fd);
-	close(_fd);
+	_CloseFds();
 }
 
 void Server::setFd(const int &fd)
@@ -187,25 +189,39 @@ void Server::_broadcastClientChannel(Channel *channel, std::string msg, int fd)
 
 void Server::_disconnectClient(Client *client, std::string msg, int mode)
 {
-	std::string quit_msg = ":" + client->getNickName() + "!~" + client->getName() + " QUIT :" + msg + " \r\n";
+	if (!client)
+		return;
+	std::string nick = client->getNickName();
+	int fd = client->getFd();
+	std::string quit_msg = ":" + nick + "!~" + client->getName() + " QUIT :" + msg + " \r\n";
 	if (mode == 1)
 		_broadcastAllServer(quit_msg);
 	for (size_t i = 0; i < _channels.size(); i++)
 	{
 		if (_channels[i].isClient(client))
 		{
-			_channels[i].removeClient(client->getNickName());
+			_channels[i].removeClient(nick);
 			if (_channels[i].getClients().size() == 0)
+			{
 				_channels.erase(_channels.begin() + i);
+				i--;
+			}
 			else if (_channels[i].hasAdmin() == 0)
 			{
-				Client *newAdmin = getClientNick(_channels[i].getClients()[0]);
-				_channels[i].addAdmin(newAdmin->getNickName());
-				newAdmin->addOutBuffer(std::string(_channels[i].getName() + " No admins left connected/you are the new Admin \r\n"));
+				for (size_t j = 0; j < _channels[i].getClients().size(); j++)
+				{
+					Client *newAdmin = getClientNick(_channels[i].getClients()[j]);
+					if (newAdmin)
+					{
+						_channels[i].addAdmin(newAdmin->getNickName());
+						newAdmin->addOutBuffer(std::string(_channels[i].getName() + " No admins left connected/you are the new Admin \r\n"));
+						break;
+					}
+				}
 			}
 		}
 	}
-	_ClearClient(client->getFd());
+	_ClearClient(fd);
 }
 
 std::vector<std::string> Server::_splitStr(const std::string &str, char delimiter)

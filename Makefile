@@ -1,5 +1,5 @@
 NAME		=	ircserv
-CPPFLAGS	=	-I $(INC_DIR) -Wall -Wextra -Werror -std=c++98 -MMD -fsanitize=address
+CPPFLAGS	=	-I $(INC_DIR) -Wall -Wextra -Werror -std=c++98 -MMD
 SRC_DIR		=	src/
 INC_DIR		=	./include/
 OBJ_DIR		=	obj/
@@ -59,6 +59,8 @@ clean:
 fclean: clean
 	$(RM) $(NAME)
 
-re: fclean $(NAME)
+re:
+	$(MAKE) fclean
+	$(MAKE) $(NAME)
 
 .PHONY: all clean fclean re

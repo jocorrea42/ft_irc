@@ -12,8 +12,9 @@
 
 #include "Client.hpp"
 
-Client::Client() : _status(PASS), _nickName("Cliente")
+Client::Client() : _status(PASS), _fd(-1), _nickName("Cliente")
 {
+	memset(&_clientadd, 0, sizeof(_clientadd));
 	_inBuffer = "";
 	_outBuffer = "";
 }
@@ -58,7 +59,21 @@ void Client::nextStatus()
 
 int Client::sendOwnMessage()
 {
-	return (send(_fd, _outBuffer.c_str(), _outBuffer.length(), 0) < 0) ? 0 : 1;
+	while (!_outBuffer.empty())
+	{
+#ifdef MSG_NOSIGNAL
+		ssize_t sent = send(_fd, _outBuffer.c_str(), _outBuffer.length(), MSG_NOSIGNAL);
+#else
+		ssize_t sent = send(_fd, _outBuffer.c_str(), _outBuffer.length(), 0);
+#endif
+		if (sent > 0)
+			_outBuffer.erase(0, sent);
+		else if (sent < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR))
+			return (1);
+		else
+			return (0);
+	}
+	return (1);
 }
 
 void Client::removeFirstInCmd()
@@ -83,10 +98,11 @@ int Client::receiveMessage()
 	ssize_t bytes;
 
 	bytes = recv(_fd, buff, MAX_BUFFER_LEN - 1, 0);
+	if (bytes < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR))
+		return (1);
 	if (bytes <= 0)
 		return (0);
-	buff[bytes] = 0;
-	this->addInBuffer(buff);
+	this->_inBuffer.append(buff, bytes);
 	return (1);
 }
 

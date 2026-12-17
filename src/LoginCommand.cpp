@@ -14,12 +14,12 @@
 
 void Server::_passAutentication(Client *client, const std::vector<std::string> &params)
 {
-	if (client->getStatus() != PASS)
-		_disconnectClient(client, std::string("462 * :" + params[0] + " may not reregister (need PASS state)\r\n"), 0);
-	else if (params.size() < 1)
+	if (params.size() < 1)
 		client->addOutBuffer(std::string("461 " + client->getNickName() + " PASS :Not enough parameters\r\n"));
+	else if (client->getStatus() != PASS)
+		_disconnectClient(client, std::string("462 * :You may not reregister\r\n"), 0);
 	else if (params[0] != this->_pass)
-		client->addOutBuffer(std::string("464 * :Password " + params[0] + " incorrect " + _pass + "\r\n"));
+		client->addOutBuffer(std::string("464 * :Password incorrect\r\n"));
 	else
 		client->nextStatus();
 }
@@ -32,9 +32,15 @@ bool Server::_nickNameOk(const std::string &nickname)
 void Server::_nickAutentication(Client *client, const std::vector<std::string> &params)
 {
 	std::string oldNick = client->getNickName();
-	if (client->getStatus() == REG)
+	if (params.size() == 0)
+		client->addOutBuffer(std::string("431 * :No nickname given\r\n"));
+	else if (client->getStatus() == REG)
 	{
-		if (client->getNickName() == (params[0]))
+		if (_nickNameOk(params[0]) || params[0] == "Bot")
+			client->addOutBuffer(std::string("432 * " + params[0] + " :Erroneous nickname\r\n"));
+		else if (getClientNick(params[0]) && client->getNickName() != params[0])
+			client->addOutBuffer(std::string("433 * " + params[0] + " :Nickname is already in use\r\n"));
+		else if (client->getNickName() == (params[0]))
 			client->addOutBuffer(std::string(params[0] + " :You are alredy using that nickname.\r\n"));
 		else
 		{
@@ -43,9 +49,7 @@ void Server::_nickAutentication(Client *client, const std::vector<std::string> &
 		}
 	}
 	else if (client->getStatus() != NICK)
-		_disconnectClient(client, std::string("451 * :" + params[0] + " may not reregister (need NICK state)\r\n"), 0);
-	else if (params.size() == 0)
-		client->addOutBuffer(std::string("431 * :No nickname given\r\n"));
+		_disconnectClient(client, std::string("451 * :You have not registered (need PASS first)\r\n"), 0);
 	else if (_nickNameOk(params[0]))
 		client->addOutBuffer(std::string("432 * " + params[0] + " :Erroneous nickname\r\n"));
 	else if (getClientNick(params[0]))
@@ -62,10 +66,10 @@ void Server::_nickAutentication(Client *client, const std::vector<std::string> &
 void Server::_userAutentication(Client *client, const std::vector<std::string> &params)
 {
 
-	if (client->getStatus() != USER)
-		_disconnectClient(client, std::string("462 * :" + params[0] + " may not reregister (need USER state)\r\n"), 0);
-	else if (params.size() < 4)
+	if (params.size() < 4)
 		client->addOutBuffer(std::string("461 " + client->getNickName() + " USER :Not enough parameters\r\n"));
+	else if (client->getStatus() != USER)
+		_disconnectClient(client, std::string("462 * :You may not reregister\r\n"), 0);
 	else
 	{
 		std::string nickname = params[0];
@@ -137,6 +141,8 @@ void Server::_cmdWho(Client *client, std::vector<std::string> params)
 	for (std::vector<std::string>::const_iterator it = clients_in_channel.begin(); it != clients_in_channel.end(); ++it)
 	{
 		Client *user_in_channel = getClientNick(*it);
+		if (!user_in_channel)
+			continue;
 		std::string user_info = "352 " + client->getNickName() + " " + params[0] + " " + user_in_channel->getName() + " ";
 		user_info += "* ";
 		user_info += "Server " + user_in_channel->getNickName() + " ";

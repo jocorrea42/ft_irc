@@ -28,6 +28,7 @@ int main(int argc, char **argv)
             {
                 signal(SIGINT, ircserv.SignalHandler);
                 signal(SIGQUIT, ircserv.SignalHandler);
+                signal(SIGPIPE, SIG_IGN);
                 ircserv.ServerStart();
             }
             catch (const std::exception &e)

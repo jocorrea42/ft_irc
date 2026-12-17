@@ -35,37 +35,51 @@ void Server::ServerStart()
 			throw(std::runtime_error("poll() fail, el vento salio mal"));
 		for (int i = 0; i < _polls_size; i++)
 		{
+			int curFd = _fds[i].fd;
 			revents = _fds[i].revents;
 			if (revents == 0)
 				continue;
-			if ((revents & POLLERR) == POLLERR || (revents & POLLHUP) == POLLHUP)
+			if (curFd != _fd && ((revents & POLLERR) || (revents & POLLHUP)))
 			{
-				_ClearClient(_fds[i].fd);
+				Client *gone = getClient(curFd);
+				if (gone)
+					_disconnectClient(gone, std::string("unexpected client disconnection\n"), 1);
+				else
+					_ClearClient(curFd);
+				i--;
 				continue;
 			}
 			if (revents & POLLIN)
 			{
-				if (_fds[i].fd == _fd)
+				if (curFd == _fd)
 					AcceptNewClient();
 				else
-					ReceiveNewData(_fds[i].fd);
+					ReceiveNewData(curFd);
 				for (size_t j = 1; j < _polls_size; j++)
 					_fds[j].events |= POLLOUT;
-			}
-			if (_fds[i].revents & POLLOUT)
-			{
-				if (_fds[i].fd != _fd)
+				if (curFd != _fd && !getClient(curFd))
 				{
-					cli = getClient((int)_fds[i].fd);
-					if (cli)
+					i--;
+					continue;
+				}
+			}
+			if (i >= 0 && i < _polls_size && _fds[i].fd == curFd && (_fds[i].revents & POLLOUT))
+			{
+				if (curFd != _fd)
+				{
+					cli = getClient(curFd);
+					if (cli && !cli->getOutBuffer().empty())
 					{
-						if (cli->sendOwnMessage())
-							cli->cleanOutBuffer();
-						else
-							_disconnectClient(cli, std::string("unexpected client disconnection send msg to " + cli->getNickName() + "\n"), 1);
+						if (!cli->sendOwnMessage())
+						{
+							_disconnectClient(cli, std::string("unexpected client disconnection send msg\n"), 1);
+							i--;
+							continue;
+						}
 					}
 				}
-				_fds[i].events &= ~POLLOUT;
+				if (i >= 0 && i < _polls_size && _fds[i].fd == curFd)
+					_fds[i].events &= ~POLLOUT;
 			}
 		}
 	}
@@ -84,9 +98,12 @@ void Server::AcceptNewClient()
 	socklen_t len = sizeof(clientadd);
 
 	if ((inConectionFd = accept(_fd, (sockaddr *)&(clientadd), &len)) == -1)
-		throw(std::runtime_error("faild accept client"));
+		return;
 	if (fcntl(inConectionFd, F_SETFL, O_NONBLOCK) == -1)
-		throw(std::runtime_error("faild to set option (O_NONBLOCK) on socket of client"));
+	{
+		close(inConectionFd);
+		return;
+	}
 	_addClient(inConectionFd, clientadd);
 	addPollfd(inConectionFd);
 }
@@ -99,75 +116,85 @@ void Server::ReceiveNewData(int fd)
 	std::string token;
 	Client *cli = getClient(fd);
 
+	if (!cli)
+		return;
 	if (!cli->receiveMessage())
-		_disconnectClient(cli, std::string("Client disconected " + cli->getInBuffer()), 1);
-	else if (!cli->msgLon())
 	{
-		if (cli->getInBuffer().find(std::string("\r\n")) != std::string::npos || cli->getInBuffer().find(std::string("\n")) != std::string::npos)
-		{
-			std::string match = "\n";
-			std::string line = cli->getInBuffer();
-			cli->cleanInBuffer();
-			while (line.size() > 0)
-			{
-				if (line.find(std::string("\r\n")) != std::string::npos)
-					match = "\r\n";
-				sms = line.substr(0, line.find(match));
-				line.erase(0, line.find(match) + match.length());
-				std::cout << "Msg from: " << cli->getNickName() << ": " << sms << std::endl;
-				params.clear();
-				std::istringstream iss(sms);
-				if (sms[0] == ':')
-					iss >> token;
-				iss >> command;
-				while (iss >> token)
-				{
-					if (token[0] == ':')
-					{
-						std::string trailing;
-						std::getline(iss, trailing);
-						params.push_back(token.substr(1) + trailing);
-						break;
-					}
-					else
-						params.push_back(token);
-				}
-				if (!params.empty() && !params[params.size() - 1].empty() && params[params.size() - 1][params[params.size() - 1].size() - 1] == '\r')
-					params[params.size() - 1].resize(params[params.size() - 1].size() - 1);
-				if (command == std::string("PASS"))
-					_passAutentication(cli, params);
-				else if (command == std::string("NICK"))
-					_nickAutentication(cli, params);
-				else if (command == std::string("USER"))
-					_userAutentication(cli, params);
-				else if (command == std::string("PING"))
-					_cmdPingSend(cli, params);
-				else if (command == std::string("CAP"))
-					_cmdCap(cli, params);
-				else if (command == std::string("QUIT"))
-					_cmdQuit(cli, params);
-				else if (command == "JOIN")
-					_cmdJoin(cli, params);
-				else if (command == "PRIVMSG")
-					_cmdPrivmsg(cli, params);
-				else if (command == "KICK")
-					_cmdKick(cli, params);
-				else if (command == "INVITE")
-					_cmdInvite(cli, params);
-				else if (command == "TOPIC")
-					_cmdTopic(cli, params);
-				else if (command == std::string("MODE"))
-					_cmdMode(cli, params);
-				else if (command == std::string("WHOIS"))
-					_cmdWho(cli, params);
-				else
-				{
-					cli->addOutBuffer(std::string("421") + std::string(" * ") + command + std::string(" :Unknown command\r\n"));
-					break;
-				}
-			}
-		}
+		_disconnectClient(cli, std::string("Client disconected"), 1);
+		return;
 	}
-	else
+	cli = getClient(fd);
+	if (!cli)
+		return;
+	if (cli->msgLon())
+	{
+		cli->cleanInBuffer();
 		cli->addOutBuffer(std::string("417 * :Input line was too long\r\n"));
+		return;
+	}
+	while (true)
+	{
+		cli = getClient(fd);
+		if (!cli)
+			return;
+		std::string buffer = cli->getInBuffer();
+		std::string::size_type pos = buffer.find('\n');
+		if (pos == std::string::npos)
+			return;
+		sms = buffer.substr(0, pos);
+		cli->setInBuffer(buffer.substr(pos + 1));
+		if (!sms.empty() && sms[sms.size() - 1] == '\r')
+			sms.resize(sms.size() - 1);
+		if (sms.empty())
+			continue;
+		params.clear();
+		command.clear();
+		std::istringstream iss(sms);
+		if (sms[0] == ':')
+			iss >> token;
+		iss >> command;
+		while (iss >> token)
+		{
+			if (token[0] == ':')
+			{
+				std::string trailing;
+				std::getline(iss, trailing);
+				params.push_back(token.substr(1) + trailing);
+				break;
+			}
+			else
+				params.push_back(token);
+		}
+		std::cout << "Msg from: " << cli->getNickName() << ": " << (command == "PASS" ? std::string("PASS ***") : sms) << std::endl;
+		if (command == std::string("PASS"))
+			_passAutentication(cli, params);
+		else if (command == std::string("NICK"))
+			_nickAutentication(cli, params);
+		else if (command == std::string("USER"))
+			_userAutentication(cli, params);
+		else if (command == std::string("PING"))
+			_cmdPingSend(cli, params);
+		else if (command == std::string("CAP"))
+			_cmdCap(cli, params);
+		else if (command == std::string("QUIT"))
+			_cmdQuit(cli, params);
+		else if (command == "JOIN")
+			_cmdJoin(cli, params);
+		else if (command == "PRIVMSG")
+			_cmdPrivmsg(cli, params);
+		else if (command == "KICK")
+			_cmdKick(cli, params);
+		else if (command == "INVITE")
+			_cmdInvite(cli, params);
+		else if (command == "TOPIC")
+			_cmdTopic(cli, params);
+		else if (command == std::string("MODE"))
+			_cmdMode(cli, params);
+		else if (command == std::string("WHOIS"))
+			_cmdWho(cli, params);
+		else
+			cli->addOutBuffer(std::string("421") + std::string(" * ") + command + std::string(" :Unknown command\r\n"));
+		if (!getClient(fd))
+			return;
+	}
 }

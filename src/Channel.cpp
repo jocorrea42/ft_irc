@@ -12,10 +12,10 @@
 
 #include "Channel.hpp"
 
-Channel::Channel(){}
+Channel::Channel(): _password("x"), _invOnly(false), _topicLock(false), _limit(0){}
 
 Channel::~Channel(){}
-Channel::Channel(std::string name): _name(name)
+Channel::Channel(std::string name): _name(name), _password("x"), _invOnly(false), _topicLock(false), _limit(0)
 {
 	_clients.push_back("Bot");
 	_admins.push_back("Bot");
@@ -165,13 +165,18 @@ std::string Channel::getMode()
 		mode += "i";
 	if (_topicLock)
 		mode += "t";
-	if (!getPassword().empty())
-		mode += "+k " + getPassword() + " ";
+	bool hasKey = (!getPassword().empty() && getPassword() != "x");
+	if (hasKey)
+		mode += "k";
+	if (_limit)
+		mode += "l";
+	if (hasKey)
+		mode += " *";
 	if (_limit)
 	{
 		std::stringstream userLimitString;
 		userLimitString << _limit;
-		mode += "l " + userLimitString.str();
+		mode += " " + userLimitString.str();
 	}
 	return (mode);
 }	

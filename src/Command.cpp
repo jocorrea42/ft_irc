@@ -18,11 +18,14 @@ void Server::_cmdMode(Client *client, const std::vector<std::string> &params)
 		client->addOutBuffer(std::string("451 * :MODE-You have not registered \r\n"));
 	else if (params.size() < 1)
 		client->addOutBuffer(std::string("461 " + client->getNickName() + " MODE :Not enough parameters\r\n"));
-	_cmdChannelMode(client, params);
+	else
+		_cmdChannelMode(client, params);
 }
 
 void Server::_cmdChannelMode(Client *client, std::vector<std::string> params)
 {
+	if (params.empty())
+		return;
 	if (Channel *channel = getChannel(params[0]))
 	{
 		if (params.size() == 1)
@@ -55,7 +58,7 @@ void Server::_cmdChannelMode(Client *client, std::vector<std::string> params)
 							{
 								if (params[index] != "x")
 								{
-									channel->setPassword(setMode ? params[index++] : "x");
+									channel->setPassword(setMode ? params[index] : "x");
 									_broadcastClientChannel(channel, std::string(":" + client->getNickName() + " MODE " + params[0] + " " + (setMode ? "+k" : "-k") + " " + (setMode ? channel->getPassword() : "") + "\r\n"), -1);
 								}
 								else
@@ -175,14 +178,17 @@ void Server::_cmdKick(Client *client, std::vector<std::string> params)
 			user = _splitStr(params[1], ',');
 		if (params.size() >= 3)
 			reason = params[2];
-		for (size_t i = 0; i < channels.size(); i++)
+		for (size_t i = 0; i < channels.size() && i < user.size(); i++)
 		{
 			if (Channel *channel = getChannel(channels[i]))
 			{
 				if (channel->isAdmin(client->getNickName()))
 				{
-					if (channel->removeClient(user[i]))
+					if (getClientNick(user[i]) && channel->isClient(getClientNick(user[i])))
+					{
 						_broadcastClientChannel(channel, std::string(":" + client->getNickName() + " KICK " + channels[i] + " " + user[i] + " :" + reason + "\r\n"), -1);
+						channel->removeClient(user[i]);
+					}
 					else
 						client->addOutBuffer(std::string("441 " + client->getNickName() + " " + user[i] + " " + channels[i] + " :They aren't on that channel\r\n"));
 				}
@@ -273,6 +279,8 @@ void Server::_cmdPrivmsg(Client *client, std::vector<std::string> params)
 		for (size_t i = 0; i < obj.size(); i++)
 		{
 			std::string name = obj[i];
+			if (name.empty())
+				continue;
 			Client *cli = getClientNick(name);
 			if (name[0] == '#')
 			{
@@ -311,7 +319,7 @@ void Server::_bot(Client *client, std::vector<std::string> params)
 	};
 
 	for (size_t i = 0; i < params[1].size(); i++)
-		params[1][i] = std::toupper(params[1][i]);
+		params[1][i] = std::toupper(static_cast<unsigned char>(params[1][i]));
 
 	int index = 0;
 	while (index < 4)
